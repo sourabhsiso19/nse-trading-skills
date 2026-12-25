@@ -1,0 +1,4 @@
+# Your limits and trades stay private
+my-trades/
+__pycache__/
+*.pyc

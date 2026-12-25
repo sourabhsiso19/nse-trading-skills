@@ -1,0 +1,12 @@
+{
+  "name": "nse-trading-skills",
+  "owner": { "name": "sourabhsiso19" },
+  "description": "Claude skills for NSE intraday discipline",
+  "plugins": [
+    {
+      "name": "nse-trading-skills",
+      "source": "./",
+      "description": "Plan the exit, size the position, check the risk. NSE rules built in."
+    }
+  ]
+}
