@@ -6,7 +6,7 @@
     {
       "name": "nse-trading-skills",
       "source": "./",
-      "description": "Plan the exit, size the position, check the risk. NSE rules built in."
+      "description": "Ten skills from scan to alerts. NSE rules built in, and nothing places an order."
     }
   ]
 }

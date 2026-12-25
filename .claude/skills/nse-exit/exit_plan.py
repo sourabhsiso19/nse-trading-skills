@@ -2,6 +2,7 @@
 
     python3 exit_plan.py --symbol ABC --entry 802 --range-high 800 --range-low 790
     python3 exit_plan.py --symbol ABC --entry 802 --stop low|pct:1|795 --target 2R|816
+    python3 exit_plan.py --from-entry           # use the breakout that nse-entry just found
 """
 import argparse
 import re
@@ -73,14 +74,16 @@ def plan(symbol, entry, stop="mid", target="2R", high=None, low=None, tick=None,
         notes.append("Price band not checked. Give yesterday's close and the band % to check it.")
     return {"symbol": symbol, "entry": str(entry), "stop": str(stop_price), "target": str(target_price),
             "risk": str(risk), "reward_risk": str(round((target_price - entry) / risk, 2)),
-            "tick": str(tick), "stop_rule": rule, "prev_close": prev_close and str(prev_close),
+            "tick": str(tick), "stop_rule": rule, "stop_choice": text, "range_high": high and str(high),
+            "range_low": low and str(low), "prev_close": prev_close and str(prev_close),
             "band": band and str(band)}, notes
 
 
 def main(argv):
     ap = argparse.ArgumentParser(description="Set the stop and target before you buy (NSE, long, intraday).")
-    ap.add_argument("--symbol", required=True)
-    ap.add_argument("--entry", required=True)
+    ap.add_argument("--from-entry", action="store_true", help="read the breakout found by nse-entry")
+    ap.add_argument("--symbol")
+    ap.add_argument("--entry")
     ap.add_argument("--stop", default="mid", help="mid, low, pct:X or a price")
     ap.add_argument("--target", default="2R", help="such as 2R, or a price")
     ap.add_argument("--range-high")
@@ -90,10 +93,22 @@ def main(argv):
     ap.add_argument("--tick", help="only if your broker shows a different tick size")
     ap.add_argument("--practice", action="store_true", help="pretend it is 10:15 on the next trading day")
     a = ap.parse_args(argv)
+    entry_time = None
+    if a.from_entry:
+        found = nse.load("entry.json")
+        if not found:
+            raise nse.Refused("nse-entry has not found a breakout yet.")
+        a.practice = found["practice"]
+        if found["date"] != nse.Clock(practice=a.practice).date:
+            raise nse.Refused("The saved breakout is from %s. Run nse-entry again." % found["date"])
+        a.symbol, a.entry, entry_time = found["symbol"], found["entry"], found["time"]
+        a.range_high, a.range_low = found["range_high"], found["range_low"]
+    elif not (a.symbol and a.entry):
+        raise nse.Refused("Give the symbol and the planned entry price.")
     clock = nse.Clock(practice=a.practice)
     limits, _ = nse.limits()
     p, notes = plan(a.symbol, a.entry, a.stop, a.target, a.range_high, a.range_low, a.tick, a.prev_close, a.band)
-    p.update(date=clock.date, practice=clock.practice, out_by=limits["out_by"])
+    p.update(date=clock.date, practice=clock.practice, out_by=limits["out_by"], entry_time=entry_time)
     why = nse.closed_reason(clock.now.date())
     if why:
         notes.append("The NSE is closed today (%s), so nse-risk will block this plan. "

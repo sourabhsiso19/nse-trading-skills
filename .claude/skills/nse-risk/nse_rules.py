@@ -160,18 +160,38 @@ def next_trading_day(day):
 
 
 class Clock:
-    """The time every check uses: the real IST clock, or a practice clock for demos."""
+    """The time every check uses: the real IST clock, a practice clock for demos with made-up
+    stocks, or a replay clock that shows a past day as it looked at that time."""
 
-    def __init__(self, now=None, practice=False):
-        self.practice = practice
+    def __init__(self, now=None, practice=False, at=None, date=None):
+        self.practice, self.replay = practice, bool(date)
         self.now = (now or dt.datetime.now(IST)).astimezone(IST).replace(tzinfo=None)
+        real = self.now
+        if practice and date:
+            raise Refused("Use practice mode or a past date, not both.")
         if practice:
             self.now = dt.datetime.combine(next_trading_day(self.now.date()), PRACTICE_TIME)
+        elif date:
+            try:
+                day = dt.date.fromisoformat(date)
+            except ValueError:
+                raise Refused("The date must look like 2026-11-12, got %r." % date)
+            if closed_reason(day):
+                raise Refused("The NSE was closed on %s (%s)." % (date, closed_reason(day)))
+            self.now = dt.datetime.combine(day, PRACTICE_TIME)
+        if at:
+            if not (practice or date):
+                raise Refused("A time can only be set in practice mode or for a past date.")
+            self.now = dt.datetime.combine(self.now.date(), hhmm(at, "The time"))
+        if date and self.now > real:
+            raise Refused("%s is in the future." % self.now.strftime("%d %b %Y, %H:%M"))
         self.date = self.now.date().isoformat()
 
     def label(self):
         t = self.now.strftime("%a %d %b %Y, %H:%M IST")
-        return "PRACTICE MODE. Pretending it is " + t if self.practice else t
+        if self.practice:
+            return "PRACTICE MODE. Pretending it is " + t
+        return "REPLAY of " + t if self.replay else t
 
 
 def hhmm(text, what):

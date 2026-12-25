@@ -16,8 +16,10 @@ The script does the arithmetic. Never work out a stop, target or tick size yours
    python3 "${CLAUDE_SKILL_DIR}/exit_plan.py" --symbol ABC --entry 802 --range-high 800 --range-low 790
    ```
 
+   If nse-entry has just found a breakout, use `--from-entry` alone instead. It reads the stock, price and range.
+
 3. Tell the user the stop, target, risk per share, reward:risk and out-by time in two or three plain sentences, then any Note lines.
-4. Offer the next step: nse-budget works out how many shares.
+4. Offer the next step: nse-budget works out how many shares, or nse-timemachine tests the plan first.
 
 ## Options
 

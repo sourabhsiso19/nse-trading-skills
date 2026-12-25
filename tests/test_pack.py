@@ -12,12 +12,21 @@ from decimal import Decimal as D
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SKILLS = ROOT / ".claude" / "skills"
 sys.dont_write_bytecode = True
-for p in ("nse-exit", "nse-budget", "nse-risk"):
-    sys.path.insert(0, str(SKILLS / p))
+sys.path.insert(0, str(ROOT / "shared"))
+for p in SKILLS.iterdir():
+    sys.path.append(str(p))
+import alerts  # noqa: E402
+import deals  # noqa: E402
 import exit_plan  # noqa: E402
+import news  # noqa: E402
+import nse_market as market  # noqa: E402
 import nse_rules as nse  # noqa: E402
 import position_size  # noqa: E402
+import results  # noqa: E402
 import risk_check  # noqa: E402
+import scan  # noqa: E402
+import sync  # noqa: E402
+import timemachine  # noqa: E402
 
 LIMITS = dict(nse.EXAMPLE_LIMITS)
 GOOD = {"symbol": "ABC", "entry": "802", "stop": "795", "target": "816", "qty": 63}
@@ -165,8 +174,8 @@ class Commands(unittest.TestCase):
         self.addCleanup(self.dir.cleanup)
 
     def run_tool(self, tool, *args, code=0):
-        skill = {"exit_plan": "nse-exit", "position_size": "nse-budget", "risk_check": "nse-risk"}[tool]
-        r = subprocess.run([sys.executable, str(SKILLS / skill / (tool + ".py")), *args], cwd=self.dir.name,
+        script = next(SKILLS.glob("*/%s.py" % tool))
+        r = subprocess.run([sys.executable, str(script), *args], cwd=self.dir.name,
                            capture_output=True, encoding="utf-8",
                            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
         self.assertEqual(r.returncode, code, r.stdout + r.stderr)
@@ -197,11 +206,100 @@ class Commands(unittest.TestCase):
         self.run_tool("risk_check", code=1)
 
 
+    def test_practice_flow_all_day(self):
+        """Scanner, News, Entry, Exit, Time Machine, Budget, Risk and Alerts on made-up stock ABC. No internet."""
+        self.assertIn("ABC", self.run_tool("scan", "orb", "--practice"))
+        self.assertIn("order won", self.run_tool("news", "--practice"))
+        self.assertIn("WAITING", self.run_tool("entry", "ABC", "--practice", "--at", "09:57"))
+        self.assertIn("TRIGGERED", self.run_tool("entry", "ABC", "--practice", "--at", "10:00"))
+        self.assertIn("₹816", self.run_tool("exit_plan", "--from-entry"))
+        first = self.run_tool("timemachine", "--runs", "500")
+        self.assertEqual(first, self.run_tool("timemachine", "--runs", "500"))
+        self.assertIn("QUANTITY: 63 shares", self.run_tool("position_size"))
+        self.assertIn("PASS", self.run_tool("risk_check"))
+        self.run_tool("alerts", "from-plan")
+        self.assertNotIn("ALERT:", self.run_tool("alerts", "check", "--practice", "--at", "10:30"))
+        self.assertIn("stop-loss", self.run_tool("alerts", "check", "--practice", "--at", "11:20"))
+        self.assertNotIn("ALERT:", self.run_tool("alerts", "check", "--practice", "--at", "11:25"))   # rings once
+        self.assertIn("+12.0%", self.run_tool("results", "quarters", "ABC", "--practice"))
+        self.assertIn("RIVERSTONE", self.run_tool("deals", "--practice"))
+
+
+def flat_day(price=100.0, **changes):
+    """76 five-minute candles at one price; changes maps s5=(open, high, low, close)."""
+    bars = {s: (price, price, price, price, 1000) for s in range(75)}
+    bars.update({int(k[1:]): v + (1000,) for k, v in changes.items()})
+    return bars
+
+
+class Market(unittest.TestCase):
+    def test_breakout_needs_a_close_above(self):
+        day = dict(s0=(100, 101, 99, 100))
+        self.assertIsNone(market.breakout(flat_day(s6=(100, 103, 100, 100.5), **day), LIMITS)[0])   # a wick only
+        slot, high, low = market.breakout(flat_day(s6=(100, 103, 100, 102), **day), LIMITS)
+        self.assertEqual((slot, high, low), (6, 101, 99))
+
+    def test_practice_symbols_and_unfinished_candles(self):
+        clock = nse.Clock(practice=True, at="10:02")
+        self.assertEqual(max(market.candles("ABC", clock)[clock.date]), 8)     # 09:55-10:00 is the last finished one
+        self.assertRaises(nse.Refused, market.candles, "RELIANCE", clock)
+
+    def test_scanner_rules(self):
+        def rows(closes):
+            return [("d%d" % i, c, c, c, c, 1) for i, c in enumerate(closes)]
+        self.assertIn("20-day breakout", scan.setups(rows([100] * 21 + [101])))
+        self.assertEqual(scan.setups(rows([100] * 24)), [])
+        self.assertTrue(any("oversold (" in x for x in scan.setups(rows(range(130, 100, -1)))))
+        self.assertAlmostEqual(scan.rsi([1, 2] * 7 + [1]), 50.0)
+
+    def test_replay_counts_the_stop_when_both_are_touched(self):
+        pool = {s: [(1.05, 0.95, 1.0)] for s in range(1, 70)}
+        self.assertEqual(timemachine.replay(pool, 5, 70, 100, 99, 102, 100, 7)[:2], (0, 100))
+        pool = {s: [(1.05, 1.0, 1.0)] for s in range(1, 70)}
+        self.assertEqual(timemachine.replay(pool, 5, 70, 100, 99, 102, 100, 7)[:2], (100, 0))
+        pool = {s: [(1.0, 1.0, 1.0)] for s in range(1, 70)}
+        self.assertEqual(timemachine.replay(pool, 5, 70, 100, 99, 102, 100, 7), (0, 0, [100] * 100))
+
+    def test_alerts(self):
+        q = {"price": 100, "high": 105, "low": 98, "prev_close": 99, "time": "", "today": True}
+        above = alerts.make("above", MONDAY, "ABC", "104", quote=q)
+        self.assertIsNone(alerts.hit(above, MONDAY, q))                         # touched before the alert was set
+        self.assertIsNotNone(alerts.hit(dict(above, high=103), MONDAY, q))      # touched since
+        self.assertIsNone(alerts.hit(dict(above, high=103), MONDAY, dict(q, today=False)))
+        self.assertIsNotNone(alerts.hit(alerts.make("below", MONDAY, "ABC", "100"), MONDAY, q))
+        self.assertIsNotNone(alerts.hit(alerts.make("time", MONDAY, at="10:15"), MONDAY, None))
+        self.assertIsNone(alerts.hit(alerts.make("time", MONDAY, at="10:16"), MONDAY, None))
+
+    def test_news_names_and_tags(self):
+        self.assertEqual(news.key("Hindustan Construction Company Limited"), news.key("Hindustan Construction Co. Ltd."))
+        self.assertEqual(news.tag("Trading Window", "results"), ("routine", False))
+        self.assertEqual(news.tag("Bagging/Receiving of orders/contracts", "")[0], "order won")
+
+    def test_results(self):
+        self.assertEqual([results.change(*x) for x in ((112, 100), (5, -1), (-1, 5), (None, 1))],
+                         ["+12.0%", "loss to profit", "profit to loss", "-"])
+        self.assertEqual(results.quarter_name("2026-09-30"), "Q2 FY27 (Jul-Sep 2026)")
+        self.assertEqual(results.quarter_name("2026-03-31"), "Q4 FY26 (Jan-Mar 2026)")
+        xml = ('<x xmlns:n="u"><n:Symbol contextRef="OneD">ABC</n:Symbol>'
+               '<n:RevenueFromOperations contextRef="FourD">900</n:RevenueFromOperations>'
+               '<n:RevenueFromOperations contextRef="OneD">500</n:RevenueFromOperations></x>')
+        self.assertEqual(results.read_filing(xml)["revenue"], 500)              # the quarter, not the year to date
+        self.assertRaises(nse.Refused, results.open_filing, "https://nseindia.com.evil.example/a.xml")
+
+    def test_deals(self):
+        d = [dict(kind="bulk", date="2026-12-24", symbol="ABC", who=w, side=s, qty=q, price=10.0)
+             for w, s, q in (("X FUND", "BUY", 100), ("X FUND", "SELL", 40), ("X OTHER", "SELL", 100))]
+        self.assertEqual(sorted(r[0] for r in deals.net(d)), [-1000, 600])
+        self.assertEqual(deals.related(d), ["ABC (X)"])
+        self.assertEqual(deals.read([{"Date": "NO RECORDS"}], "block"), [])
+
+
 class Repo(unittest.TestCase):
     def test_copies_and_zips_match(self):
-        master = (ROOT / "shared" / "nse_rules.py").read_bytes()
         for skill in SKILLS.iterdir():
-            self.assertEqual((skill / "nse_rules.py").read_bytes(), master, "run shared/sync.py")
+            for name in sync.shared_files(skill.name):
+                self.assertEqual((skill / name).read_bytes(), (ROOT / "shared" / name).read_bytes(),
+                                 "run shared/sync.py")
             with zipfile.ZipFile(ROOT / "downloads" / (skill.name + ".zip")) as z:
                 files = {f.name: f.read_bytes() for f in skill.iterdir() if f.is_file()}
                 self.assertEqual({n.split("/")[1]: z.read(n) for n in z.namelist()}, files, "run shared/make_zips.py")

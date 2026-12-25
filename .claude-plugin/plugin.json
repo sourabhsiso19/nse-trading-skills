@@ -1,7 +1,7 @@
 {
   "name": "nse-trading-skills",
-  "version": "1.0.0",
-  "description": "Three Claude skills for NSE intraday discipline: plan the exit, size the position, check the risk.",
+  "version": "1.1.0",
+  "description": "Ten Claude skills for NSE intraday discipline: scan, news, entry, exit, replay, size, risk, alerts, results and big deals.",
   "repository": "https://github.com/sourabhsiso19/nse-trading-skills",
   "license": "MIT",
   "skills": "./.claude/skills/"
